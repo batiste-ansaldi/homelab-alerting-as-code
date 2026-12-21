@@ -1,0 +1,204 @@
+# Unit tests for the host, certificate and switch alerts.
+# Samples every 15s. "1x3 2x40" means: 1 until 45s, 2 from 1m on.
+# Each rule is checked just before, at, and just after the end of its `for` delay.
+rule_files:
+  - ../rules/homelab.yml
+
+evaluation_interval: 15s
+
+tests:
+  # ---------------------------------------------------------------- HostDiskAlmostFull (for: 15m)
+  - name: HostDiskAlmostFull fires after exactly 15m at 86 percent
+    interval: 15s
+    input_series:
+      # 50 of 100 free until 45s, 14 of 100 free from 1m on.
+      - series: 'node_filesystem_avail_bytes{name="host-01", instance="192.0.2.21:9100", job="node", fstype="ext4", mountpoint="/data"}'
+        values: '50x3 14x80'
+      - series: 'node_filesystem_size_bytes{name="host-01", instance="192.0.2.21:9100", job="node", fstype="ext4", mountpoint="/data"}'
+        values: '100x84'
+    alert_rule_test:
+      - { alertname: HostDiskAlmostFull, eval_time: 15m45s, exp_alerts: [] }
+      - alertname: HostDiskAlmostFull
+        eval_time: 16m
+        exp_alerts: &disk_firing
+          - exp_labels: { severity: warning, name: host-01, instance: "192.0.2.21:9100", job: node, fstype: ext4, mountpoint: /data }
+            exp_annotations:
+              summary: "host-01: /data is 86% full"
+      - { alertname: HostDiskAlmostFull, eval_time: 16m15s, exp_alerts: *disk_firing }
+
+  - name: HostDiskAlmostFull ignores 84 and 85 percent
+    interval: 15s
+    input_series:
+      - series: 'node_filesystem_avail_bytes{name="host-01", fstype="ext4", mountpoint="/data"}'
+        values: '16x88'
+      - series: 'node_filesystem_size_bytes{name="host-01", fstype="ext4", mountpoint="/data"}'
+        values: '100x88'
+      # Exactly at the threshold: 1 - 15/100 is exactly 0.85 in floating point.
+      - series: 'node_filesystem_avail_bytes{name="host-02", fstype="ext4", mountpoint="/data"}'
+        values: '15x88'
+      - series: 'node_filesystem_size_bytes{name="host-02", fstype="ext4", mountpoint="/data"}'
+        values: '100x88'
+    alert_rule_test:
+      - { alertname: HostDiskAlmostFull, eval_time: 20m, exp_alerts: [] }
+
+  - name: HostDiskAlmostFull ignores excluded filesystem types at 90 percent
+    interval: 15s
+    input_series:
+      - series: 'node_filesystem_avail_bytes{name="host-01", fstype="tmpfs", mountpoint="/data/tmpfs"}'
+        values: '10x88'
+      - series: 'node_filesystem_size_bytes{name="host-01", fstype="tmpfs", mountpoint="/data/tmpfs"}'
+        values: '100x88'
+      - series: 'node_filesystem_avail_bytes{name="host-01", fstype="ramfs", mountpoint="/data/ramfs"}'
+        values: '10x88'
+      - series: 'node_filesystem_size_bytes{name="host-01", fstype="ramfs", mountpoint="/data/ramfs"}'
+        values: '100x88'
+      - series: 'node_filesystem_avail_bytes{name="host-01", fstype="overlay", mountpoint="/data/overlay"}'
+        values: '10x88'
+      - series: 'node_filesystem_size_bytes{name="host-01", fstype="overlay", mountpoint="/data/overlay"}'
+        values: '100x88'
+      - series: 'node_filesystem_avail_bytes{name="host-01", fstype="squashfs", mountpoint="/data/squashfs"}'
+        values: '10x88'
+      - series: 'node_filesystem_size_bytes{name="host-01", fstype="squashfs", mountpoint="/data/squashfs"}'
+        values: '100x88'
+    alert_rule_test:
+      - { alertname: HostDiskAlmostFull, eval_time: 20m, exp_alerts: [] }
+
+  # ---------------------------------------------------------------- HostMemoryHigh (for: 15m)
+  - name: HostMemoryHigh fires after exactly 15m at 91 percent
+    interval: 15s
+    input_series:
+      # 50 of 100 available until 45s, 9 of 100 available from 1m on.
+      - series: 'node_memory_MemAvailable_bytes{name="host-01", instance="192.0.2.21:9100", job="node"}'
+        values: '50x3 9x80'
+      - series: 'node_memory_MemTotal_bytes{name="host-01", instance="192.0.2.21:9100", job="node"}'
+        values: '100x84'
+    alert_rule_test:
+      - { alertname: HostMemoryHigh, eval_time: 15m45s, exp_alerts: [] }
+      - alertname: HostMemoryHigh
+        eval_time: 16m
+        exp_alerts: &memory_firing
+          - exp_labels: { severity: warning, name: host-01, instance: "192.0.2.21:9100", job: node }
+            exp_annotations:
+              summary: "host-01: memory is 91% used"
+      - { alertname: HostMemoryHigh, eval_time: 16m15s, exp_alerts: *memory_firing }
+
+  - name: HostMemoryHigh ignores 89 and 90 percent
+    interval: 15s
+    input_series:
+      - series: 'node_memory_MemAvailable_bytes{name="host-01"}'
+        values: '11x88'
+      - series: 'node_memory_MemTotal_bytes{name="host-01"}'
+        values: '100x88'
+      # Exactly at the threshold: 1 - 10/100 is exactly 0.90 in floating point.
+      - series: 'node_memory_MemAvailable_bytes{name="host-02"}'
+        values: '10x88'
+      - series: 'node_memory_MemTotal_bytes{name="host-02"}'
+        values: '100x88'
+    alert_rule_test:
+      - { alertname: HostMemoryHigh, eval_time: 20m, exp_alerts: [] }
+
+  # ---------------------------------------------------------------- CertExpiringSoon (for: 1h)
+  # The value is the expiry as a Unix timestamp. The test clock starts at 0, so time() is the
+  # evaluation time in seconds. 1 day = 86400s, 21 days = 1814400s.
+  - name: CertExpiringSoon fires after exactly 1h with 20 days left
+    interval: 15s
+    input_series:
+      # 1731600 = 20 * 86400 + 3600: 20.04 days left at 0s, 20 days left at 1h.
+      - series: 'probe_ssl_earliest_cert_expiry{instance="https://app.example.test", job="blackbox_http"}'
+        values: '1731600x300'
+    alert_rule_test:
+      - { alertname: CertExpiringSoon, eval_time: 59m45s, exp_alerts: [] }
+      - alertname: CertExpiringSoon
+        eval_time: 1h
+        exp_alerts: &cert_firing
+          - exp_labels: { severity: warning, instance: "https://app.example.test", job: blackbox_http }
+            exp_annotations:
+              summary: "Certificate of https://app.example.test expires in 20 days"
+      - { alertname: CertExpiringSoon, eval_time: 1h0m15s, exp_alerts: *cert_firing }
+
+  - name: CertExpiringSoon fires just under 21 days
+    interval: 15s
+    input_series:
+      # 1814385 = 21 days - 15s, moving with the clock: always 20.9998 days left.
+      - series: 'probe_ssl_earliest_cert_expiry{instance="https://app.example.test", job="blackbox_http"}'
+        values: '1814385+15x300'
+    alert_rule_test:
+      - { alertname: CertExpiringSoon, eval_time: 59m45s, exp_alerts: [] }
+      - alertname: CertExpiringSoon
+        eval_time: 1h
+        exp_alerts:
+          - exp_labels: { severity: warning, instance: "https://app.example.test", job: blackbox_http }
+            exp_annotations:
+              summary: "Certificate of https://app.example.test expires in 21 days"
+
+  - name: CertExpiringSoon ignores exactly 21 days and 40 days
+    interval: 15s
+    input_series:
+      # 1814400 = 21 days, moving with the clock: exactly 21 days left at every evaluation.
+      - series: 'probe_ssl_earliest_cert_expiry{instance="https://app.example.test", job="blackbox_http"}'
+        values: '1814400+15x500'
+      # 3456000 = 40 days.
+      - series: 'probe_ssl_earliest_cert_expiry{instance="https://other.example.test", job="blackbox_http"}'
+        values: '3456000x500'
+    alert_rule_test:
+      - { alertname: CertExpiringSoon, eval_time: 2h, exp_alerts: [] }
+
+  # ---------------------------------------------------------------- SwitchUplinkPortDown (for: 2m)
+  - name: SwitchUplinkPortDown fires after exactly 2m on the four uplink ports
+    interval: 15s
+    input_series:
+      # Up (1) until 45s, down (2) from 1m on.
+      - series: 'ifOperStatus{job="snmp_switch", name="switch-01", instance="192.0.2.40", ifName="Gi1/0/1"}'
+        values: '1x3 2x40'
+      - series: 'ifOperStatus{job="snmp_switch", name="switch-01", instance="192.0.2.40", ifName="Gi1/0/2"}'
+        values: '1x3 2x40'
+      - series: 'ifOperStatus{job="snmp_switch", name="switch-01", instance="192.0.2.40", ifName="Gi1/0/3"}'
+        values: '1x3 2x40'
+      - series: 'ifOperStatus{job="snmp_switch", name="switch-01", instance="192.0.2.40", ifName="Gi1/0/4"}'
+        values: '1x3 2x40'
+    alert_rule_test:
+      - { alertname: SwitchUplinkPortDown, eval_time: 2m45s, exp_alerts: [] }
+      - alertname: SwitchUplinkPortDown
+        eval_time: 3m
+        exp_alerts: &switch_firing
+          - exp_labels: { severity: critical, job: snmp_switch, name: switch-01, instance: 192.0.2.40, ifName: Gi1/0/1 }
+            exp_annotations:
+              summary: "switch-01: uplink port Gi1/0/1 is down"
+          - exp_labels: { severity: critical, job: snmp_switch, name: switch-01, instance: 192.0.2.40, ifName: Gi1/0/2 }
+            exp_annotations:
+              summary: "switch-01: uplink port Gi1/0/2 is down"
+          - exp_labels: { severity: critical, job: snmp_switch, name: switch-01, instance: 192.0.2.40, ifName: Gi1/0/3 }
+            exp_annotations:
+              summary: "switch-01: uplink port Gi1/0/3 is down"
+          - exp_labels: { severity: critical, job: snmp_switch, name: switch-01, instance: 192.0.2.40, ifName: Gi1/0/4 }
+            exp_annotations:
+              summary: "switch-01: uplink port Gi1/0/4 is down"
+      - { alertname: SwitchUplinkPortDown, eval_time: 3m15s, exp_alerts: *switch_firing }
+
+  - name: SwitchUplinkPortDown also fires on a status other than 2
+    interval: 15s
+    input_series:
+      # 7 is lowerLayerDown: anything but up (1) counts.
+      - series: 'ifOperStatus{job="snmp_switch", name="switch-01", instance="192.0.2.40", ifName="Gi1/0/1"}'
+        values: '7x20'
+    alert_rule_test:
+      - alertname: SwitchUplinkPortDown
+        eval_time: 2m
+        exp_alerts:
+          - exp_labels: { severity: critical, job: snmp_switch, name: switch-01, instance: 192.0.2.40, ifName: Gi1/0/1 }
+            exp_annotations:
+              summary: "switch-01: uplink port Gi1/0/1 is down"
+
+  - name: SwitchUplinkPortDown ignores up ports, other ports and other jobs
+    interval: 15s
+    input_series:
+      - series: 'ifOperStatus{job="snmp_switch", name="switch-01", instance="192.0.2.40", ifName="Gi1/0/1"}'
+        values: '1x40'
+      - series: 'ifOperStatus{job="snmp_switch", name="switch-01", instance="192.0.2.40", ifName="Gi1/0/5"}'
+        values: '2x40'
+      - series: 'ifOperStatus{job="snmp_switch", name="switch-01", instance="192.0.2.40", ifName="Gi1/0/10"}'
+        values: '2x40'
+      - series: 'ifOperStatus{job="snmp_other", name="switch-01", instance="192.0.2.41", ifName="Gi1/0/1"}'
+        values: '2x40'
+    alert_rule_test:
+      - { alertname: SwitchUplinkPortDown, eval_time: 10m, exp_alerts: [] }
