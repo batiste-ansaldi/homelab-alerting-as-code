@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run all checks. Set PROMTOOL or AMTOOL to use a specific binary.
+# Run all checks, routing table included. Set PROMTOOL or AMTOOL to use a specific binary.
 set -euo pipefail
 
 readonly PROMTOOL_VERSION="3.16.0"
@@ -36,3 +36,4 @@ require_version amtool "$amtool" "$AMTOOL_VERSION"
 "$promtool" check rules rules/*.yml
 "$promtool" test rules tests/*.test.yml
 "$amtool" check-config alertmanager/alertmanager.example.yml
+AMTOOL="$amtool" scripts/test-routing.sh

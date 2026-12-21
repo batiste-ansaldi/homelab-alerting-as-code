@@ -1,0 +1,16 @@
+CoreServiceDown	critical	oncall
+ServiceDown	critical	oncall
+HostUnreachable	critical	oncall
+TcpServiceDown	warning	digest
+ExporterDown	warning	digest
+GuestDown	warning	digest
+StorageAlmostFull	warning	digest
+LxcDiskAlmostFull	warning	digest
+HostDiskAlmostFull	warning	digest
+HostMemoryHigh	warning	digest
+CertExpiringSoon	warning	digest
+GuestNotBackedUp	warning	digest
+SwitchUplinkPortDown	critical	oncall
+EdgeInfo	info	digest
+EdgeNoSeverity		digest
+EdgeCapitalCritical	Critical	digest
