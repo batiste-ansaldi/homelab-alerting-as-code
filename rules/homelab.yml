@@ -1,0 +1,95 @@
+groups:
+  - name: homelab
+    rules:
+      - alert: CoreServiceDown
+        expr: probe_success{role="core"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.name }} is down: every service behind it is affected"
+
+      - alert: ServiceDown
+        expr: probe_success{via="proxy"} == 0
+        for: 3m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.instance }} is not responding"
+
+      - alert: HostUnreachable
+        expr: probe_success{job="blackbox_icmp"} == 0
+        for: 3m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.name }} ({{ $labels.instance }}) does not answer ping"
+
+      - alert: TcpServiceDown
+        expr: probe_success{job="blackbox_tcp", role!="core"} == 0
+        for: 3m
+        labels: { severity: warning }
+        annotations:
+          summary: "TCP service {{ $labels.name }} ({{ $labels.instance }}) is not reachable"
+
+      - alert: ExporterDown
+        expr: up == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Scrape of job {{ $labels.job }} failed on {{ $labels.instance }}"
+
+      - alert: GuestDown
+        # Replace lxc/999 with a guest you stop on purpose.
+        expr: (pve_up{id=~"(lxc|qemu)/.*", id!="lxc/999"} == 0) and on(id, instance) (pve_onboot_status == 1)
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.id }} is stopped on {{ $labels.instance }} but should be running"
+
+      - alert: StorageAlmostFull
+        expr: pve_disk_usage_bytes{id=~"storage/.*"} / pve_disk_size_bytes{id=~"storage/.*"} > 0.85
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Storage {{ $labels.id }} is {{ $value | humanizePercentage }} full"
+
+      - alert: LxcDiskAlmostFull
+        expr: pve_disk_usage_bytes{id=~"lxc/.*"} / pve_disk_size_bytes{id=~"lxc/.*"} > 0.85
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Disk of {{ $labels.id }} is {{ $value | humanizePercentage }} full"
+
+      - alert: HostDiskAlmostFull
+        expr: (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|overlay|squashfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|ramfs|overlay|squashfs"}) > 0.85
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.name }}: {{ $labels.mountpoint }} is {{ $value | humanizePercentage }} full"
+
+      - alert: HostMemoryHigh
+        expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 0.90
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.name }}: memory is {{ $value | humanizePercentage }} used"
+
+      - alert: CertExpiringSoon
+        expr: (probe_ssl_earliest_cert_expiry - time()) / 86400 < 21
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "Certificate of {{ $labels.instance }} expires in {{ $value | humanize }} days"
+
+      - alert: GuestNotBackedUp
+        # Replace lxc/999 with a guest you do not want backed up.
+        expr: pve_not_backed_up_info{id!="lxc/999"} == 1
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.id }} is not covered by any backup job"
+
+      - alert: SwitchUplinkPortDown
+        expr: ifOperStatus{job="snmp_switch", ifName=~"Gi1/0/[1-4]"} != 1
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.name }}: uplink port {{ $labels.ifName }} is down"
