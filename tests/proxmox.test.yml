@@ -1,0 +1,183 @@
+# Unit tests for the Proxmox guest, storage and backup alerts.
+# Samples every 15s (1m for GuestNotBackedUp). "1x3 0x40" means: up until 45s, down from 1m on.
+# Each rule is checked just before, at, and just after the end of its `for` delay.
+rule_files:
+  - ../rules/homelab.yml
+
+evaluation_interval: 15s
+
+tests:
+  # ---------------------------------------------------------------- GuestDown (for: 5m)
+  - name: GuestDown fires after exactly 5m for containers and VMs
+    interval: 15s
+    input_series:
+      - series: 'pve_up{id="lxc/9001", instance="192.0.2.30", job="pve"}'
+        values: '1x3 0x40'
+      - series: 'pve_up{id="qemu/9002", instance="192.0.2.30", job="pve"}'
+        values: '1x3 0x40'
+      # The extra "node" label is not part of the join.
+      - series: 'pve_onboot_status{id="lxc/9001", instance="192.0.2.30", job="pve", node="host-01"}'
+        values: '1x44'
+      - series: 'pve_onboot_status{id="qemu/9002", instance="192.0.2.30", job="pve", node="host-01"}'
+        values: '1x44'
+    alert_rule_test:
+      - { alertname: GuestDown, eval_time: 5m45s, exp_alerts: [] }
+      - alertname: GuestDown
+        eval_time: 6m
+        exp_alerts: &guest_firing
+          - exp_labels: { severity: warning, id: lxc/9001, instance: 192.0.2.30, job: pve }
+            exp_annotations:
+              summary: "lxc/9001 is stopped on 192.0.2.30 but should be running"
+          - exp_labels: { severity: warning, id: qemu/9002, instance: 192.0.2.30, job: pve }
+            exp_annotations:
+              summary: "qemu/9002 is stopped on 192.0.2.30 but should be running"
+      - { alertname: GuestDown, eval_time: 6m15s, exp_alerts: *guest_firing }
+
+  - name: GuestDown ignores guests that need no alert
+    interval: 15s
+    input_series:
+      # Not started at boot.
+      - series: 'pve_up{id="lxc/9003", instance="192.0.2.30", job="pve"}'
+        values: '0x44'
+      - series: 'pve_onboot_status{id="lxc/9003", instance="192.0.2.30", job="pve", node="host-01"}'
+        values: '0x44'
+      # No onboot series at all.
+      - series: 'pve_up{id="qemu/9004", instance="192.0.2.30", job="pve"}'
+        values: '0x44'
+      # Excluded guest.
+      - series: 'pve_up{id="lxc/999", instance="192.0.2.30", job="pve"}'
+        values: '0x44'
+      - series: 'pve_onboot_status{id="lxc/999", instance="192.0.2.30", job="pve", node="host-01"}'
+        values: '1x44'
+      # Not a guest. The onboot series is artificial: it leaves the id selector as the only filter.
+      - series: 'pve_up{id="storage/host-01/local-lvm", instance="192.0.2.30", job="pve"}'
+        values: '0x44'
+      - series: 'pve_onboot_status{id="storage/host-01/local-lvm", instance="192.0.2.30", job="pve", node="host-01"}'
+        values: '1x44'
+      # Running guest.
+      - series: 'pve_up{id="lxc/9005", instance="192.0.2.30", job="pve"}'
+        values: '1x44'
+      - series: 'pve_onboot_status{id="lxc/9005", instance="192.0.2.30", job="pve", node="host-01"}'
+        values: '1x44'
+      # Onboot set for the same id on another instance only.
+      - series: 'pve_up{id="lxc/9006", instance="192.0.2.30", job="pve"}'
+        values: '0x44'
+      - series: 'pve_onboot_status{id="lxc/9006", instance="192.0.2.31", job="pve", node="host-02"}'
+        values: '1x44'
+      # Onboot set for another id on the same instance only.
+      - series: 'pve_up{id="qemu/9007", instance="192.0.2.30", job="pve"}'
+        values: '0x44'
+      - series: 'pve_onboot_status{id="qemu/9008", instance="192.0.2.30", job="pve", node="host-01"}'
+        values: '1x44'
+    alert_rule_test:
+      - { alertname: GuestDown, eval_time: 10m, exp_alerts: [] }
+
+  # ---------------------------------------------------------------- StorageAlmostFull (for: 15m)
+  - name: StorageAlmostFull fires after exactly 15m at 86 percent
+    interval: 15s
+    input_series:
+      # 50 of 100 until 45s, 86 of 100 from 1m on.
+      - series: 'pve_disk_usage_bytes{id="storage/host-01/nas-store", instance="192.0.2.30", job="pve"}'
+        values: '50x3 86x80'
+      - series: 'pve_disk_size_bytes{id="storage/host-01/nas-store", instance="192.0.2.30", job="pve"}'
+        values: '100x84'
+    alert_rule_test:
+      - { alertname: StorageAlmostFull, eval_time: 15m45s, exp_alerts: [] }
+      - alertname: StorageAlmostFull
+        eval_time: 16m
+        exp_alerts: &storage_firing
+          - exp_labels: { severity: warning, id: storage/host-01/nas-store, instance: 192.0.2.30, job: pve }
+            exp_annotations:
+              summary: "Storage storage/host-01/nas-store is 86% full"
+      - { alertname: StorageAlmostFull, eval_time: 16m15s, exp_alerts: *storage_firing }
+
+  - name: StorageAlmostFull ignores 84 and 85 percent, a zero size and containers
+    interval: 15s
+    input_series:
+      - series: 'pve_disk_usage_bytes{id="storage/host-01/local-lvm", instance="192.0.2.30", job="pve"}'
+        values: '84x88'
+      - series: 'pve_disk_size_bytes{id="storage/host-01/local-lvm", instance="192.0.2.30", job="pve"}'
+        values: '100x88'
+      # Exactly at the threshold.
+      - series: 'pve_disk_usage_bytes{id="storage/host-01/nas-store", instance="192.0.2.30", job="pve"}'
+        values: '85x88'
+      - series: 'pve_disk_size_bytes{id="storage/host-01/nas-store", instance="192.0.2.30", job="pve"}'
+        values: '100x88'
+      - series: 'pve_disk_usage_bytes{id="storage/host-02/local-lvm", instance="192.0.2.31", job="pve"}'
+        values: '0x88'
+      - series: 'pve_disk_size_bytes{id="storage/host-02/local-lvm", instance="192.0.2.31", job="pve"}'
+        values: '0x88'
+      - series: 'pve_disk_usage_bytes{id="lxc/9001", instance="192.0.2.30", job="pve"}'
+        values: '86x88'
+      - series: 'pve_disk_size_bytes{id="lxc/9001", instance="192.0.2.30", job="pve"}'
+        values: '100x88'
+    alert_rule_test:
+      - { alertname: StorageAlmostFull, eval_time: 20m, exp_alerts: [] }
+
+  # ---------------------------------------------------------------- LxcDiskAlmostFull (for: 15m)
+  - name: LxcDiskAlmostFull fires after exactly 15m at 86 percent
+    interval: 15s
+    input_series:
+      # 50 of 100 until 45s, 86 of 100 from 1m on.
+      - series: 'pve_disk_usage_bytes{id="lxc/9001", instance="192.0.2.30", job="pve"}'
+        values: '50x3 86x80'
+      - series: 'pve_disk_size_bytes{id="lxc/9001", instance="192.0.2.30", job="pve"}'
+        values: '100x84'
+    alert_rule_test:
+      - { alertname: LxcDiskAlmostFull, eval_time: 15m45s, exp_alerts: [] }
+      - alertname: LxcDiskAlmostFull
+        eval_time: 16m
+        exp_alerts: &lxc_firing
+          - exp_labels: { severity: warning, id: lxc/9001, instance: 192.0.2.30, job: pve }
+            exp_annotations:
+              summary: "Disk of lxc/9001 is 86% full"
+      - { alertname: LxcDiskAlmostFull, eval_time: 16m15s, exp_alerts: *lxc_firing }
+
+  - name: LxcDiskAlmostFull ignores 84 and 85 percent, a zero size and storages
+    interval: 15s
+    input_series:
+      - series: 'pve_disk_usage_bytes{id="lxc/9001", instance="192.0.2.30", job="pve"}'
+        values: '84x88'
+      - series: 'pve_disk_size_bytes{id="lxc/9001", instance="192.0.2.30", job="pve"}'
+        values: '100x88'
+      # Exactly at the threshold.
+      - series: 'pve_disk_usage_bytes{id="lxc/9003", instance="192.0.2.30", job="pve"}'
+        values: '85x88'
+      - series: 'pve_disk_size_bytes{id="lxc/9003", instance="192.0.2.30", job="pve"}'
+        values: '100x88'
+      - series: 'pve_disk_usage_bytes{id="lxc/9005", instance="192.0.2.30", job="pve"}'
+        values: '0x88'
+      - series: 'pve_disk_size_bytes{id="lxc/9005", instance="192.0.2.30", job="pve"}'
+        values: '0x88'
+      - series: 'pve_disk_usage_bytes{id="storage/host-01/local-lvm", instance="192.0.2.30", job="pve"}'
+        values: '86x88'
+      - series: 'pve_disk_size_bytes{id="storage/host-01/local-lvm", instance="192.0.2.30", job="pve"}'
+        values: '100x88'
+    alert_rule_test:
+      - { alertname: LxcDiskAlmostFull, eval_time: 20m, exp_alerts: [] }
+
+  # ---------------------------------------------------------------- GuestNotBackedUp (for: 1h)
+  - name: GuestNotBackedUp fires after exactly 1h
+    interval: 1m
+    input_series:
+      - series: 'pve_not_backed_up_info{id="lxc/9001", instance="192.0.2.30", job="pve"}'
+        values: '1x70'
+    alert_rule_test:
+      - { alertname: GuestNotBackedUp, eval_time: 59m, exp_alerts: [] }
+      - alertname: GuestNotBackedUp
+        eval_time: 60m
+        exp_alerts: &backup_firing
+          - exp_labels: { severity: warning, id: lxc/9001, instance: 192.0.2.30, job: pve }
+            exp_annotations:
+              summary: "lxc/9001 is not covered by any backup job"
+      - { alertname: GuestNotBackedUp, eval_time: 61m, exp_alerts: *backup_firing }
+
+  - name: GuestNotBackedUp ignores a zero value and the excluded guest
+    interval: 1m
+    input_series:
+      - series: 'pve_not_backed_up_info{id="qemu/9002", instance="192.0.2.30", job="pve"}'
+        values: '0x75'
+      - series: 'pve_not_backed_up_info{id="lxc/999", instance="192.0.2.30", job="pve"}'
+        values: '1x75'
+    alert_rule_test:
+      - { alertname: GuestNotBackedUp, eval_time: 70m, exp_alerts: [] }
