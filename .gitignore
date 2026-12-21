@@ -1,0 +1,15 @@
+# secrets and local configuration: never commit
+.env
+*.local.yml
+*.local.yaml
+alertmanager.local.*
+# downloaded tools
+.tools/
+bin/
+# never commit a real denylist
+*.denylist
+denylist*.txt
+.infra-opsec/
+# editors and OS
+*.swp
+.DS_Store
