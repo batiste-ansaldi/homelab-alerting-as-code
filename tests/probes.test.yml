@@ -1,0 +1,168 @@
+# Unit tests for the probe and exporter alerts.
+# Samples every 15s. "1x3 0x40" means: up until 45s, down from 1m on.
+# Each rule is checked just before, at, and just after the end of its `for` delay.
+rule_files:
+  - ../rules/homelab.yml
+
+evaluation_interval: 15s
+
+tests:
+  # ---------------------------------------------------------------- CoreServiceDown (for: 2m)
+  - name: CoreServiceDown fires after exactly 2m
+    interval: 15s
+    input_series:
+      - series: 'probe_success{role="core", name="core-01", instance="192.0.2.10"}'
+        values: '1x3 0x40'
+    alert_rule_test:
+      - { alertname: CoreServiceDown, eval_time: 2m45s, exp_alerts: [] }
+      - alertname: CoreServiceDown
+        eval_time: 3m
+        exp_alerts: &core_firing
+          - exp_labels: { severity: critical, role: core, name: core-01, instance: 192.0.2.10 }
+            exp_annotations:
+              summary: "core-01 is down: every service behind it is affected"
+      - { alertname: CoreServiceDown, eval_time: 3m15s, exp_alerts: *core_firing }
+
+  - name: CoreServiceDown ignores healthy and non-core probes
+    interval: 15s
+    input_series:
+      - series: 'probe_success{role="core", name="core-01", instance="192.0.2.10"}'
+        values: '1x44'
+      - series: 'probe_success{role="edge", name="edge-01", instance="192.0.2.11"}'
+        values: '0x44'
+      - series: 'probe_success{name="other-01", instance="192.0.2.12"}'
+        values: '0x44'
+    alert_rule_test:
+      - { alertname: CoreServiceDown, eval_time: 10m, exp_alerts: [] }
+
+  - name: CoreServiceDown restarts the delay after an interrupted outage
+    interval: 15s
+    input_series:
+      # Down from 1m to 2m30s, up at 2m45s, down again from 3m.
+      - series: 'probe_success{role="core", name="core-01", instance="192.0.2.10"}'
+        values: '1x3 0x6 1 0x30'
+    alert_rule_test:
+      - { alertname: CoreServiceDown, eval_time: 3m, exp_alerts: [] }
+      - { alertname: CoreServiceDown, eval_time: 4m45s, exp_alerts: [] }
+      - { alertname: CoreServiceDown, eval_time: 5m, exp_alerts: *core_firing }
+
+  - name: CoreServiceDown resolves when the probe recovers
+    interval: 15s
+    input_series:
+      # Down from 1m to 5m, up again from 5m15s.
+      - series: 'probe_success{role="core", name="core-01", instance="192.0.2.10"}'
+        values: '1x3 0x16 1x20'
+    alert_rule_test:
+      - { alertname: CoreServiceDown, eval_time: 5m, exp_alerts: *core_firing }
+      - { alertname: CoreServiceDown, eval_time: 5m15s, exp_alerts: [] }
+
+  # ---------------------------------------------------------------- ServiceDown (for: 3m)
+  - name: ServiceDown fires after exactly 3m
+    interval: 15s
+    input_series:
+      - series: 'probe_success{via="proxy", instance="https://app.example.test"}'
+        values: '1x3 0x40'
+    alert_rule_test:
+      - { alertname: ServiceDown, eval_time: 3m45s, exp_alerts: [] }
+      - alertname: ServiceDown
+        eval_time: 4m
+        exp_alerts: &service_firing
+          - exp_labels: { severity: critical, via: proxy, instance: "https://app.example.test" }
+            exp_annotations:
+              summary: "https://app.example.test is not responding"
+      - { alertname: ServiceDown, eval_time: 4m15s, exp_alerts: *service_firing }
+
+  - name: ServiceDown needs via="proxy" and a failed probe
+    interval: 15s
+    input_series:
+      - series: 'probe_success{instance="https://no-via.example.test"}'
+        values: '0x44'
+      - series: 'probe_success{via="direct", instance="https://direct.example.test"}'
+        values: '0x44'
+      - series: 'probe_success{via="proxy", instance="https://app.example.test"}'
+        values: '1x44'
+    alert_rule_test:
+      - { alertname: ServiceDown, eval_time: 10m, exp_alerts: [] }
+
+  # ---------------------------------------------------------------- HostUnreachable (for: 3m)
+  - name: HostUnreachable fires after exactly 3m
+    interval: 15s
+    input_series:
+      - series: 'probe_success{job="blackbox_icmp", name="host-01", instance="192.0.2.21"}'
+        values: '1x3 0x40'
+    alert_rule_test:
+      - { alertname: HostUnreachable, eval_time: 3m45s, exp_alerts: [] }
+      - alertname: HostUnreachable
+        eval_time: 4m
+        exp_alerts: &host_firing
+          - exp_labels: { severity: critical, job: blackbox_icmp, name: host-01, instance: 192.0.2.21 }
+            exp_annotations:
+              summary: "host-01 (192.0.2.21) does not answer ping"
+      - { alertname: HostUnreachable, eval_time: 4m15s, exp_alerts: *host_firing }
+
+  - name: HostUnreachable ignores other jobs and hosts that answer
+    interval: 15s
+    input_series:
+      - series: 'probe_success{job="blackbox_tcp", name="host-01", instance="192.0.2.21:22"}'
+        values: '0x44'
+      - series: 'probe_success{job="blackbox_icmp", name="host-02", instance="192.0.2.22"}'
+        values: '1x44'
+    alert_rule_test:
+      - { alertname: HostUnreachable, eval_time: 10m, exp_alerts: [] }
+
+  # ---------------------------------------------------------------- TcpServiceDown (for: 3m)
+  - name: TcpServiceDown fires after exactly 3m, with or without a role
+    interval: 15s
+    input_series:
+      - series: 'probe_success{job="blackbox_tcp", role="edge", name="host-01", instance="192.0.2.21:22"}'
+        values: '1x3 0x40'
+      - series: 'probe_success{job="blackbox_tcp", name="host-02", instance="192.0.2.22:22"}'
+        values: '1x3 0x40'
+    alert_rule_test:
+      - { alertname: TcpServiceDown, eval_time: 3m45s, exp_alerts: [] }
+      - alertname: TcpServiceDown
+        eval_time: 4m
+        exp_alerts: &tcp_firing
+          - exp_labels: { severity: warning, job: blackbox_tcp, role: edge, name: host-01, instance: "192.0.2.21:22" }
+            exp_annotations:
+              summary: "TCP service host-01 (192.0.2.21:22) is not reachable"
+          - exp_labels: { severity: warning, job: blackbox_tcp, name: host-02, instance: "192.0.2.22:22" }
+            exp_annotations:
+              summary: "TCP service host-02 (192.0.2.22:22) is not reachable"
+      - { alertname: TcpServiceDown, eval_time: 4m15s, exp_alerts: *tcp_firing }
+
+  - name: TcpServiceDown ignores core services, other jobs and open ports
+    interval: 15s
+    input_series:
+      - series: 'probe_success{job="blackbox_tcp", role="core", name="core-01", instance="192.0.2.10:53"}'
+        values: '0x44'
+      - series: 'probe_success{job="blackbox_icmp", name="host-01", instance="192.0.2.21"}'
+        values: '0x44'
+      - series: 'probe_success{job="blackbox_tcp", name="host-02", instance="192.0.2.22:22"}'
+        values: '1x44'
+    alert_rule_test:
+      - { alertname: TcpServiceDown, eval_time: 10m, exp_alerts: [] }
+
+  # ---------------------------------------------------------------- ExporterDown (for: 5m)
+  - name: ExporterDown fires after exactly 5m
+    interval: 15s
+    input_series:
+      - series: 'up{job="node", instance="192.0.2.21:9100"}'
+        values: '1x3 0x40'
+    alert_rule_test:
+      - { alertname: ExporterDown, eval_time: 5m45s, exp_alerts: [] }
+      - alertname: ExporterDown
+        eval_time: 6m
+        exp_alerts: &exporter_firing
+          - exp_labels: { severity: warning, job: node, instance: "192.0.2.21:9100" }
+            exp_annotations:
+              summary: "Scrape of job node failed on 192.0.2.21:9100"
+      - { alertname: ExporterDown, eval_time: 6m15s, exp_alerts: *exporter_firing }
+
+  - name: ExporterDown stays quiet while scrapes succeed
+    interval: 15s
+    input_series:
+      - series: 'up{job="node", instance="192.0.2.22:9100"}'
+        values: '1x44'
+    alert_rule_test:
+      - { alertname: ExporterDown, eval_time: 10m, exp_alerts: [] }
