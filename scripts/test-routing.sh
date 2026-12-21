@@ -4,7 +4,6 @@
 # Limit: amtool does not test inhibition, so inhibit_rules are not covered here.
 set -euo pipefail
 
-readonly AMTOOL_VERSION="0.28.1"
 readonly CONFIG="alertmanager/alertmanager.example.yml"
 readonly TABLE="tests/routing.tsv"
 amtool=${AMTOOL:-amtool}
@@ -13,12 +12,18 @@ if [[ $amtool == */* && $amtool != /* ]]; then
   amtool=$PWD/$amtool
 fi
 
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+script_dir=$(CDPATH= cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+cd "$script_dir/.."
 
 fail() {
   echo "error: $*" >&2
   exit 1
 }
+
+lib=$script_dir/lib-versions.sh
+[[ -f $lib ]] || fail "$lib not found"
+. "$lib"
+load_versions AMTOOL_VERSION
 
 version_output=$("$amtool" --version 2>&1) || fail "cannot run '$amtool --version': $version_output"
 expected="amtool, version ${AMTOOL_VERSION//./\\.}([[:space:]]|$)"

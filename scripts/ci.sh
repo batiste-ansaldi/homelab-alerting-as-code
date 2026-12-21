@@ -2,8 +2,6 @@
 # Run all checks, routing table included. Set PROMTOOL or AMTOOL to use a specific binary.
 set -euo pipefail
 
-readonly PROMTOOL_VERSION="3.16.0"
-readonly AMTOOL_VERSION="0.28.1"
 promtool=${PROMTOOL:-promtool}
 amtool=${AMTOOL:-amtool}
 # A relative path must still resolve after the cd below.
@@ -14,7 +12,18 @@ if [[ $amtool == */* && $amtool != /* ]]; then
   amtool=$PWD/$amtool
 fi
 
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+script_dir=$(CDPATH= cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+cd "$script_dir/.."
+
+fail() {
+  echo "error: $*" >&2
+  exit 1
+}
+
+lib=$script_dir/lib-versions.sh
+[[ -f $lib ]] || fail "$lib not found"
+. "$lib"
+load_versions PROMTOOL_VERSION PROMTOOL_ARCHIVE_SHA256 AMTOOL_VERSION AMTOOL_ARCHIVE_SHA256
 
 # require_version <name> <binary> <version>
 require_version() {
