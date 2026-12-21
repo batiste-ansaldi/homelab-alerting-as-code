@@ -1,25 +1,38 @@
 #!/usr/bin/env bash
-# Run all checks. Set PROMTOOL to use a specific promtool binary.
+# Run all checks. Set PROMTOOL or AMTOOL to use a specific binary.
 set -euo pipefail
 
 readonly PROMTOOL_VERSION="3.16.0"
+readonly AMTOOL_VERSION="0.28.1"
 promtool=${PROMTOOL:-promtool}
+amtool=${AMTOOL:-amtool}
 # A relative path must still resolve after the cd below.
 if [[ $promtool == */* && $promtool != /* ]]; then
   promtool=$PWD/$promtool
 fi
+if [[ $amtool == */* && $amtool != /* ]]; then
+  amtool=$PWD/$amtool
+fi
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-if ! version_output=$("$promtool" --version 2>&1); then
-  echo "error: cannot run '$promtool --version': $version_output" >&2
-  exit 1
-fi
-expected="promtool, version ${PROMTOOL_VERSION//./\\.}([[:space:]]|$)"
-if [[ ! $version_output =~ $expected ]]; then
-  echo "error: promtool $PROMTOOL_VERSION required, got: ${version_output%%$'\n'*}" >&2
-  exit 1
-fi
+# require_version <name> <binary> <version>
+require_version() {
+  local name=$1 binary=$2 version=$3 version_output expected
+  if ! version_output=$("$binary" --version 2>&1); then
+    echo "error: cannot run '$binary --version': $version_output" >&2
+    exit 1
+  fi
+  expected="$name, version ${version//./\\.}([[:space:]]|$)"
+  if [[ ! $version_output =~ $expected ]]; then
+    echo "error: $name $version required, got: ${version_output%%$'\n'*}" >&2
+    exit 1
+  fi
+}
+
+require_version promtool "$promtool" "$PROMTOOL_VERSION"
+require_version amtool "$amtool" "$AMTOOL_VERSION"
 
 "$promtool" check rules rules/*.yml
 "$promtool" test rules tests/*.test.yml
+"$amtool" check-config alertmanager/alertmanager.example.yml
