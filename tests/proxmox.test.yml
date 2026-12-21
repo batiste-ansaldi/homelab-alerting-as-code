@@ -163,7 +163,7 @@ tests:
       - series: 'pve_not_backed_up_info{id="lxc/9001", instance="192.0.2.30", job="pve"}'
         values: '1x70'
     alert_rule_test:
-      - { alertname: GuestNotBackedUp, eval_time: 59m, exp_alerts: [] }
+      - { alertname: GuestNotBackedUp, eval_time: 59m45s, exp_alerts: [] }
       - alertname: GuestNotBackedUp
         eval_time: 60m
         exp_alerts: &backup_firing
