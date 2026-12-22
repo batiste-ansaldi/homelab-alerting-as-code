@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Mutation check of the promtool unit tests and of the Alertmanager routing tests.
+# Mutation check of the promtool unit tests, of the Alertmanager routing tests and
+# of the coverage check.
 #
 # These are targeted mutations, written by hand for these rules and this routing
 # example. This is not a mutation testing framework. It needs python3 (standard
@@ -303,6 +304,77 @@ else
   unexpected=$((unexpected + 1))
 fi
 restore_routing
+
+# ---- coverage mutants
+
+probes=$work/tests/probes.test.yml
+cp "$probes" "$work/pristine.probes.yml"
+rule_count=$(grep -c '^      - alert: ' "$work/pristine.yml")
+
+# rewrite <file> <python regex> <replacement> <occurrences>
+rewrite() {
+  python3 -I - "$@" <<'PY'
+import re, sys
+path, pattern, repl, count = sys.argv[1:]
+text, n = re.subn(pattern, repl, open(path).read())
+if n != int(count):
+    sys.exit(f'mutation not applicable: {path}: {pattern!r}')
+open(path, 'w').write(text)
+PY
+}
+
+# coverage_mutant <label> <expected message> [tests-pass]: the mutant is already
+# applied (status of the last command). check-coverage.sh must fail with the
+# expected message. With tests-pass, the promtool tests must still pass: only the
+# coverage check can see the mutant.
+coverage_mutant() {
+  local applied=$? label=$1 expected=$2 tests_pass=${3-} out
+  run=$((run + 1))
+  if [[ $applied -ne 0 ]]; then
+    errors=$((errors + 1))
+  elif ! out=$("$promtool" check rules "$rules" 2>&1); then
+    echo "ERROR      coverage: $label: invalid mutated rules"
+    printf '%s\n' "$out"
+    errors=$((errors + 1))
+  elif [[ -n $tests_pass ]] && ! out=$("$promtool" test rules "${tests[@]}" 2>&1); then
+    echo "ERROR      coverage: $label: promtool fails on the mutant"
+    printf '%s\n' "$out"
+    errors=$((errors + 1))
+  elif out=$("$work/scripts/check-coverage.sh" 2>&1); then
+    echo "SURVIVED   coverage: $label"
+  elif [[ $out == *"$expected"* ]]; then
+    echo "killed     coverage: $label"
+    killed=$((killed + 1))
+  else
+    echo "ERROR      coverage: $label: expected message not found: $expected"
+    printf '%s\n' "$out"
+    errors=$((errors + 1))
+  fi
+  cp "$work/pristine.yml" "$rules"
+  cp "$work/pristine.probes.yml" "$probes"
+}
+
+printf '\n      - alert: MutantUntested\n        expr: vector(1)\n        labels: { severity: warning }\n' >>"$rules"
+coverage_mutant "rule added without a test" \
+  $'rules missing tests:\n  MutantUntested: no firing case\n  MutantUntested: no empty case'
+
+# Both empty cases of ExporterDown: one line, and the whole last test of the file.
+rewrite "$probes" '(?m)^      - \{ alertname: ExporterDown, .*exp_alerts: \[\] \}\n' '' 2 &&
+  rewrite "$probes" '(?s)\n  - name: ExporterDown stays quiet.*?alert_rule_test:\n' '' 1
+coverage_mutant "empty cases of ExporterDown removed" \
+  $'rules missing tests:\n  ExporterDown: no empty case' tests-pass
+
+rewrite "$probes" '(?s)      - alertname: ExporterDown\n.*?exp_alerts: \*exporter_firing \}\n' '' 1
+coverage_mutant "firing cases of ExporterDown removed" \
+  $'rules missing tests:\n  ExporterDown: no firing case' tests-pass
+
+rewrite "$rules" '(?s)(      - alert: ExporterDown\n.*?\n\n)' '\1\1' 1
+coverage_mutant "rule ExporterDown duplicated" "alert ExporterDown is defined twice in rules/"
+
+rewrite "$rules" '(?s)      - alert: ExporterDown\n.*?\n\n' \
+  '      - { alert: ExporterDown, expr: up == 0, for: 5m, labels: { severity: warning } }\n\n' 1
+coverage_mutant "rule ExporterDown written on one line" \
+  "declares $rule_count alerts but $((rule_count - 1)) were extracted"
 
 baseline "The restored copy no longer passes scripts/ci.sh."
 echo "Restored copy: scripts/ci.sh passes again."

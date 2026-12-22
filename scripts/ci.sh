@@ -30,5 +30,6 @@ require_version amtool "$amtool" "$AMTOOL_VERSION"
 
 "$promtool" check rules rules/*.yml
 "$promtool" test rules tests/*.test.yml
+scripts/check-coverage.sh
 "$amtool" check-config alertmanager/alertmanager.example.yml
 AMTOOL="$amtool" scripts/test-routing.sh
