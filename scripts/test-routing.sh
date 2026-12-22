@@ -25,10 +25,7 @@ lib=$script_dir/lib-versions.sh
 . "$lib"
 load_versions AMTOOL_VERSION
 
-version_output=$("$amtool" --version 2>&1) || fail "cannot run '$amtool --version': $version_output"
-expected="amtool, version ${AMTOOL_VERSION//./\\.}([[:space:]]|$)"
-[[ $version_output =~ $expected ]] ||
-  fail "amtool $AMTOOL_VERSION required, got: ${version_output%%$'\n'*}"
+require_version amtool "$amtool" "$AMTOOL_VERSION"
 
 # Print "alertname<TAB>severity" for each rule. Only this layout is understood:
 #   - alert: Name

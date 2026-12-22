@@ -25,20 +25,6 @@ lib=$script_dir/lib-versions.sh
 . "$lib"
 load_versions PROMTOOL_VERSION PROMTOOL_ARCHIVE_SHA256 AMTOOL_VERSION AMTOOL_ARCHIVE_SHA256
 
-# require_version <name> <binary> <version>
-require_version() {
-  local name=$1 binary=$2 version=$3 version_output expected
-  if ! version_output=$("$binary" --version 2>&1); then
-    echo "error: cannot run '$binary --version': $version_output" >&2
-    exit 1
-  fi
-  expected="$name, version ${version//./\\.}([[:space:]]|$)"
-  if [[ ! $version_output =~ $expected ]]; then
-    echo "error: $name $version required, got: ${version_output%%$'\n'*}" >&2
-    exit 1
-  fi
-}
-
 require_version promtool "$promtool" "$PROMTOOL_VERSION"
 require_version amtool "$amtool" "$AMTOOL_VERSION"
 
