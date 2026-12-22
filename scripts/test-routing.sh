@@ -25,51 +25,13 @@ lib=$script_dir/lib-versions.sh
 . "$lib"
 load_versions AMTOOL_VERSION
 
+rules_lib=$script_dir/lib-rules.sh
+[[ -f $rules_lib ]] || fail "$rules_lib not found"
+. "$rules_lib"
+
 require_version amtool "$amtool" "$AMTOOL_VERSION"
 
-# Print "alertname<TAB>severity" for each rule. Only this layout is understood:
-#   - alert: Name
-#     labels: { severity: value }
-# A rule written otherwise is an error, never silently skipped.
-rules=$(awk '
-  function flush() {
-    if (name == "") return
-    if (severity == "") {
-      print "error: no severity extracted for rule " name > "/dev/stderr"
-      bad = 1
-      exit 1
-    }
-    print name "\t" severity
-    name = ""
-  }
-  FNR == 1 { flush() }
-  /^[[:space:]]*-[[:space:]]+(alert|record):/ { flush() }
-  /^[[:space:]]*-[[:space:]]+alert:/ {
-    name = $0
-    sub(/^[[:space:]]*-[[:space:]]+alert:[[:space:]]*/, "", name)
-    sub(/[[:space:]]+$/, "", name)
-    severity = ""
-  }
-  /^[[:space:]]*labels:[[:space:]]*[{].*severity:/ {
-    severity = $0
-    sub(/.*[{,][[:space:]]*severity:[[:space:]]*/, "", severity)
-    sub(/[[:space:]]*[,}].*/, "", severity)
-  }
-  END { if (!bad) flush() }
-' rules/*.yml) || fail "cannot extract the rules from rules/*.yml"
-[[ -n $rules ]] || fail "no alerting rule found in rules/*.yml"
-
-# Every alert must be seen by the extraction above, whatever its layout.
-declared=$(cat rules/*.yml | grep -cE '(^|[{,-])[[:space:]]*alert[[:space:]]*:') || true
-extracted=$(grep -c . <<<"$rules")
-[[ $declared -eq $extracted ]] ||
-  fail "rules/*.yml declares $declared alerts but $extracted were extracted"
-
-declare -A rule_severity=()
-while IFS=$'\t' read -r name severity; do
-  [[ -z ${rule_severity[$name]+set} ]] || fail "alert $name is defined twice in rules/"
-  rule_severity[$name]=$severity
-done <<<"$rules"
+extract_rules
 
 # The table is split by awk: "read" with a tab IFS would merge the two tabs
 # around an empty severity and shift the columns. \034 is not IFS whitespace.
