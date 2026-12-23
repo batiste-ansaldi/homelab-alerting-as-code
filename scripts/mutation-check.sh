@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Mutation check of the promtool unit tests, of the Alertmanager routing tests and
-# of the coverage check.
+# Mutation check of the promtool unit tests, of the Alertmanager routing tests, of
+# the coverage check and of the documentation check.
 #
 # These are targeted mutations, written by hand for these rules and this routing
 # example. This is not a mutation testing framework. It needs python3 (standard
@@ -28,7 +28,7 @@ fi
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-cp -r "$repo/rules" "$repo/tests" "$repo/scripts" "$repo/alertmanager" "$work/"
+cp -r "$repo/rules" "$repo/tests" "$repo/scripts" "$repo/alertmanager" "$repo/docs" "$work/"
 rules=$work/rules/homelab.yml
 config=$work/alertmanager/alertmanager.example.yml
 table=$work/tests/routing.tsv
@@ -375,6 +375,49 @@ rewrite "$rules" '(?s)      - alert: ExporterDown\n.*?\n\n' \
   '      - { alert: ExporterDown, expr: up == 0, for: 5m, labels: { severity: warning } }\n\n' 1
 coverage_mutant "rule ExporterDown written on one line" \
   "declares $rule_count alerts but $((rule_count - 1)) were extracted"
+
+# ---- documentation mutants
+
+thresholds=$work/docs/thresholds.md
+contract=$work/docs/label-contract.md
+cp "$thresholds" "$work/pristine.thresholds.md"
+cp "$contract" "$work/pristine.contract.md"
+
+# doc_mutant <label> <expected message>: the mutant is already applied (status of
+# the last command). check-docs.sh must fail with the expected message.
+doc_mutant() {
+  local applied=$? label=$1 expected=$2 out
+  run=$((run + 1))
+  if [[ $applied -ne 0 ]]; then
+    errors=$((errors + 1))
+  elif ! out=$("$promtool" check rules "$rules" 2>&1); then
+    echo "ERROR      docs: $label: invalid mutated rules"
+    printf '%s\n' "$out"
+    errors=$((errors + 1))
+  elif out=$("$work/scripts/check-docs.sh" 2>&1); then
+    echo "SURVIVED   docs: $label"
+  elif [[ $out == *"$expected"* ]]; then
+    echo "killed     docs: $label"
+    killed=$((killed + 1))
+  else
+    echo "ERROR      docs: $label: expected message not found: $expected"
+    printf '%s\n' "$out"
+    errors=$((errors + 1))
+  fi
+  cp "$work/pristine.yml" "$rules"
+  cp "$work/pristine.thresholds.md" "$thresholds"
+  cp "$work/pristine.contract.md" "$contract"
+}
+
+rewrite "$thresholds" '(?m)^(\| ServiceDown \| )3m ' '\g<1>4m ' 1
+doc_mutant "for of ServiceDown changed in thresholds.md" "ServiceDown: for is '4m', expected '3m'"
+
+printf '\n      - alert: MutantUndocumented\n        expr: vector(1)\n        for: 5m\n        labels: { severity: warning }\n' >>"$rules"
+doc_mutant "rule added without a row in thresholds.md" \
+  "docs/thresholds.md: no row for rule MutantUndocumented"
+
+rewrite "$contract" '(?m)^(\| `role` .*)TcpServiceDown \|$' '\1TcpServiceDown, ServiceDown |' 1
+doc_mutant "label role listed for ServiceDown" "rule ServiceDown does not read the label role"
 
 baseline "The restored copy no longer passes scripts/ci.sh."
 echo "Restored copy: scripts/ci.sh passes again."
