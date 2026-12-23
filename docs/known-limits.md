@@ -9,5 +9,5 @@
   depend on the layout of the rule file.
 - The routing table exempts rows whose alert name starts with `Edge` (edge cases of the routing, not rules).
 - The installer targets linux-amd64 only.
-- Checksums prove integrity, not authenticity: the release publishes no signature of the archives.
+- Checksums prove integrity, not authenticity. This repository verifies no signature or attestation of the archives.
 - Tests run on Prometheus 3.16.0 and Alertmanager 0.28.1. Other versions are refused.
