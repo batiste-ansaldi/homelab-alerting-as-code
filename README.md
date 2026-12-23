@@ -1,8 +1,8 @@
 # homelab-alerting-as-code
 
 Prometheus alert rules for a Proxmox homelab, with a unit test for every rule and a tested Alertmanager
-routing. The checks are plain scripts, made to run the same way on a laptop and in CI; this repository does
-not include a CI workflow.
+routing. The checks are plain scripts: they run the same way on a laptop and in GitHub Actions
+(`.github/workflows/ci.yml`).
 
 ## What this is, and what it is not
 
@@ -47,6 +47,7 @@ Linux amd64, with bash, curl and python3.
 | `tests/` | promtool unit tests, and the routing table |
 | `alertmanager/` | an example configuration with two generic receivers |
 | `docs/` | label contract, thresholds, known limits, decisions |
+| `.github/workflows/` | the CI workflow |
 | `scripts/` | the checks and the tool installer |
 
 ## Using it for your own setup
@@ -68,7 +69,7 @@ MIT, see `LICENSE`.
 ## Résumé en français
 
 Des règles d'alerte Prometheus pour un homelab Proxmox, avec un test unitaire par règle, un routage
-Alertmanager testé et des contrôles en scripts, prévus pour se lancer à l'identique en local et en CI (le
-dépôt ne contient pas de workflow de CI). Ce n'est pas un framework ni un recueil de règles inédites : c'est
+Alertmanager testé et des contrôles en scripts, qui se lancent à l'identique en local et dans
+GitHub Actions. Ce n'est pas un framework ni un recueil de règles inédites : c'est
 une démonstration de pratique. Les seuils sont des choix justifiés dans `docs/thresholds.md`, les limites
 sont écrites dans `docs/known-limits.md`.
