@@ -3,7 +3,7 @@ groups:
     rules:
       - alert: CoreServiceDown
         expr: probe_success{role="core"} == 0
-        for: 2m
+        for: 3m
         labels: { severity: critical }
         annotations:
           summary: "{{ $labels.name }} is down: every service behind it is affected"
